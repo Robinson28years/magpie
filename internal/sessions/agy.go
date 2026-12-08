@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -91,6 +92,11 @@ func agySummariesOn(dir, goos string) map[string]agySummary {
 		if fi, err := os.Stat(p); err == nil {
 			rev += strconv.FormatInt(fi.ModTime().UnixNano(), 10) + ":" + strconv.FormatInt(fi.Size(), 10) + ";"
 		} else if p == path {
+			if errors.Is(err, os.ErrNotExist) {
+				agySummaries.Lock()
+				delete(agySummaries.read, path)
+				agySummaries.Unlock()
+			}
 			return nil
 		}
 	}
@@ -230,31 +236,64 @@ func agyTranscripts(dir string) []file {
 
 // agyFiles are agy's conversations on this computer, each with its row of
 // conversation_summaries.db: rev is that row, so a title agy writes after
-// the transcript reads the conversation again, and only that one. Cindy's
-// isolated accounts (agySessionDirs) are listed read only: agy's usual
-// --conversation would open its own account, not the one Cindy kept.
+// the transcript reads the conversation again, and only that one. Orca's
+// per-chat slots (orcaAgyDirs) and Cindy's isolated accounts (cindyAgyDirs)
+// are listed read only: agy's usual --conversation would open agy's own
+// folder, not the isolated store.
 func agyFiles() []file {
-	var out []file
-	// Parent ids are only meaningful inside one agy data folder. Cindy may
-	// have the same conversation id in several isolated accounts, and one
-	// account's child may name a parent id that exists only in another.
-	for i, dir := range agySessionDirs() {
-		fs := agyFold(agyFilesIn(dir, runtime.GOOS))
-		if i > 0 {
-			prefix := cindyAgyPrefix(dir)
-			for j := range fs {
-				fs[j].readOnly = true
-				scopeCindyAgyFile(&fs[j], prefix)
-			}
+	if !Reads("agy") {
+		return nil
+	}
+	ownDir := AgyDir()
+	own := agyFilesIn(ownDir, runtime.GOOS)
+
+	roots := orcaAgyRoots()
+	ownInfo, _ := os.Stat(ownDir)
+	var orcaDirs []string
+	for _, r := range roots {
+		orcaDirs = append(orcaDirs, orcaAgySlotsIn(r, ownInfo)...)
+	}
+	pruneAgySummaries(roots, orcaDirs)
+
+	var orca [][]file
+	if len(orcaDirs) > 0 {
+		orca = make([][]file, len(orcaDirs))
+		for i, dir := range orcaDirs {
+			orca[i] = dropOrcaMigrating(dir, agyFilesIn(dir, runtime.GOOS))
+		}
+		own, orca = dedupOrcaAgyFiles(ownDir, own, orcaDirs, orca)
+	}
+
+	// Parent ids are only meaningful inside one agy data folder. Isolated
+	// stores may hold the same conversation id, and one store's child may
+	// name a parent id that exists only in another.
+	out := agyFold(own)
+	for i, dir := range orcaDirs {
+		fs := agyFold(orca[i])
+		prefix := agyStorePrefix(agyStoreOrca, dir)
+		for j := range fs {
+			fs[j].readOnly = true
+			scopeAgyFile(&fs[j], prefix)
 		}
 		out = append(out, fs...)
+	}
+	if Reads("cindy") {
+		for _, dir := range cindyAgyDirs() {
+			fs := agyFold(agyFilesIn(dir, runtime.GOOS))
+			prefix := agyStorePrefix(agyStoreCindy, dir)
+			for j := range fs {
+				fs[j].readOnly = true
+				scopeAgyFile(&fs[j], prefix)
+			}
+			out = append(out, fs...)
+		}
 	}
 	return out
 }
 
-// scopeCindyAgyFile gives one isolated account's conversation and its
-// parent a prefix, while the id in agy's summaries stays bare.
-func scopeCindyAgyFile(f *file, prefix string) {
+// scopeAgyFile gives one isolated store's conversation and its parent a
+// prefix, while the id in agy's summaries stays bare.
+func scopeAgyFile(f *file, prefix string) {
 	f.key = "agy:" + prefix + strings.TrimPrefix(f.key, "agy:")
 	m := f.w()
 	if m.sid != "" {

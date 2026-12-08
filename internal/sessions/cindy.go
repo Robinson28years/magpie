@@ -1,8 +1,6 @@
 package sessions
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -72,19 +70,6 @@ func cindyAgyDirs() []string {
 		}
 	}
 	return out
-}
-
-// cindyAgyPrefix keys an isolated account's conversation ids apart from
-// agy's own and every other Cindy account. The path hash stays the same
-// when accounts are listed in another order, while Windows' case-insensitive
-// paths name one store.
-func cindyAgyPrefix(dir string) string {
-	name := filepath.Clean(dir)
-	if runtime.GOOS == "windows" {
-		name = strings.ToLower(name)
-	}
-	sum := sha256.Sum256([]byte(name))
-	return "cindy-" + hex.EncodeToString(sum[:8]) + "-"
 }
 
 func cindyFiles() []file { return cindyFilesIn(cindySessionDirs()) }

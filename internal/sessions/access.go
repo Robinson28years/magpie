@@ -319,6 +319,15 @@ func Found() []string {
 		agy = append(agy, filepath.Join(d, "brain"))
 	}
 	add("agy", agy...)
+	if !slices.Contains(out, "agy") {
+		ownAgyInfo, _ := os.Stat(AgyDir())
+		for _, root := range orcaAgyRoots() {
+			if orcaAgyRootHasData(root, ownAgyInfo) {
+				out = append(out, "agy")
+				break
+			}
+		}
+	}
 	add("antigravity", antigravityConversations(), filepath.Join(AntigravityInsidersDir(), "conversations"))
 	add("gemini", geminiTmpDir())
 	var devin []string

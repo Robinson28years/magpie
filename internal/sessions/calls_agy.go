@@ -93,11 +93,12 @@ func t3AgyDirsIn(base string) []string {
 	return out
 }
 
-// agySessionDirs are the folders whose conversations the Sessions page
-// lists: agy's own (AgyDir) and each isolated account Cindy gives agy
-// (cindyAgyDirs). The latter are read only, as their account state belongs
-// to Cindy, and only while Cindy's sessions are read too: what is in them
-// is Cindy's (cindyRan).
+// agySessionDirs are the individually listed agy session folders: agy's own
+// (AgyDir) and each isolated account Cindy gives agy (cindyAgyDirs). The
+// latter are read only, as their account state belongs to Cindy, and only
+// while Cindy's sessions are read too: what is in them is Cindy's (cindyRan).
+// Orca's per-chat slots are discovered via orcaAgyRoots/orcaAgyDirs so Dirs
+// can collapse them to their parent root.
 func agySessionDirs() []string {
 	if !Reads("cindy") {
 		return []string{AgyDir()}
@@ -105,29 +106,51 @@ func agySessionDirs() []string {
 	return append([]string{AgyDir()}, cindyAgyDirs()...)
 }
 
-// agyDataDirs are the folders agy keeps conversations in on this computer:
-// those the Sessions page lists (agySessionDirs) and each T3 Code profile's
-// (t3AgyDirs), which is a call source alone.
+// agyDataDirs are the non-Orca folders agy keeps conversations in on this
+// computer: agySessionDirs and each T3 Code profile's (t3AgyDirs), which is
+// a call source alone. Found also checks orcaAgyRoots separately.
 func agyDataDirs() []string { return append(agySessionDirs(), t3AgyDirs()...) }
 
 // agyCallFiles are each conversation's transcript_full.jsonl, in every
-// folder agy keeps them in (agyDataDirs). A file's size and time take in
-// its conversation's database and write-ahead log, so a model agy writes
-// there after the step is read still reads the calls again.
+// folder agy keeps them in (AgyDir, Orca's per-chat slots, Cindy's isolated
+// accounts and T3 Code's profiles). A file's size and time take in its
+// conversation's database and write-ahead log, so a model agy writes there
+// after the step is read still reads the calls again.
 func agyCallFiles() []file {
 	if !Reads("agy") {
 		return nil
 	}
-	var out []file
-	for i, d := range agySessionDirs() {
-		fs := agyTranscripts(d)
-		if i > 0 {
-			prefix := cindyAgyPrefix(d)
+	ownDir := AgyDir()
+	own := agyTranscripts(ownDir)
+
+	orcaDirs := orcaAgyDirs()
+	var orca [][]file
+	if len(orcaDirs) > 0 {
+		orca = make([][]file, len(orcaDirs))
+		for i, d := range orcaDirs {
+			orca[i] = dropOrcaMigrating(d, agyTranscripts(d))
+		}
+		own, orca = dedupOrcaAgyFiles(ownDir, own, orcaDirs, orca)
+	}
+
+	out := own
+	for i, d := range orcaDirs {
+		fs := orca[i]
+		prefix := agyStorePrefix(agyStoreOrca, d)
+		for j := range fs {
+			fs[j].key = "agy:" + prefix + strings.TrimPrefix(fs[j].key, "agy:")
+		}
+		out = append(out, fs...)
+	}
+	if Reads("cindy") {
+		for _, d := range cindyAgyDirs() {
+			fs := agyTranscripts(d)
+			prefix := agyStorePrefix(agyStoreCindy, d)
 			for j := range fs {
 				fs[j].key = "agy:" + prefix + strings.TrimPrefix(fs[j].key, "agy:")
 			}
+			out = append(out, fs...)
 		}
-		out = append(out, fs...)
 	}
 	for _, d := range t3AgyDirs() {
 		out = append(out, agyTranscripts(d)...)

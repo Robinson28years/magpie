@@ -1246,6 +1246,14 @@ func Dirs() []string {
 	for _, d := range agySessionDirs() {
 		dirs = append(dirs, struct{ dir, sessions string }{d, filepath.Join(d, "brain")})
 	}
+	// Orca creates one slot directory per chat, so report each active parent
+	// root once rather than emitting every slot.
+	ownAgyInfo, _ := os.Stat(AgyDir())
+	for _, root := range orcaAgyRoots() {
+		if orcaAgyRootHasData(root, ownAgyInfo) {
+			dirs = append(dirs, struct{ dir, sessions string }{root.dir, root.dir})
+		}
+	}
 	for _, d := range dirs {
 		if _, err := os.Stat(d.sessions); err != nil {
 			continue

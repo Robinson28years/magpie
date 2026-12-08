@@ -1664,6 +1664,32 @@ reads each from that transcript. They are read only and offer no resume,
 since plain `agy --conversation` would open agy's own account rather than
 the isolated one Cindy selected. A sibling Cindy plugin's agy-shaped folder
 is not read.
+Orca (v1.4.295+) launches each Antigravity CLI chat with its own
+`--app-data-dir` slot under `<userConfigDir>/orca/agy-sessions/<hash>`
+(and `<userConfigDir>/Orca/agy-sessions/<hash>` when present as a distinct
+folder on case-sensitive filesystems), falling back to
+`~/.gemini/sessions/<32-hex>` on Windows when `userData` and `~/.gemini`
+sit on different drives (`orcaAgyRoots`, `orcaAgyDirs` in
+[`orca_agy.go`](../../internal/sessions/orca_agy.go), Eason412, #9420).
+Their conversations and calls are read under the existing `agy` agent and
+`Reads("agy")` gate (independent of Cindy), with a distinct
+`orca-<path hash>-` prefix (`agyStorePrefix`), read-only semantics (no
+resume command, no deletion), and per-slot subagent folding (`agyFold`).
+To avoid cluttering `Dirs` with one path per chat, `Dirs` collapses active
+Orca slots to their parent root once when at least one valid slot holds
+`brain/` or `conversation_summaries.db`, and `Found` reports `agy` under
+the same condition. In-flight on-demand migrations marked by
+`conversations/<id>.db.migrating` are skipped (`dropOrcaMigrating`), and
+native conversation IDs that coexist in `AgyDir` and Orca slots (or across
+slots) are deduplicated before folding and call-statting
+(`dedupOrcaAgyFiles`) to the fresher/more complete copy so Sessions and
+Usage never double-count them while keeping subagents with their winning
+parent. Deleted Orca slots have their `conversation_summaries.db` cache
+entries evicted (`pruneAgySummaries`, plus `forgetAgySummaries` on idle
+cache drop). Verification: `TestOrcaAgySessionsAndCalls`,
+`TestOrcaAgyDirsCollapsed`, `TestOrcaAgySubagentsScopedToSlot`,
+`TestOrcaAgyMigrationAndDedup`, `TestOrcaAgyFallbackGeminiSessions`,
+`TestOrcaAgySummaryCachePruned`.
 agy's calls are also read from the profile T3 Code gives each of its
 Antigravity instances (`t3AgyDirs`): T3 Code runs `agy acp --gemini-dir
 <profile> --app-data-dir antigravity-acp` on the instance's own Google
